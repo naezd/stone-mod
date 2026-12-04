@@ -1,5 +1,6 @@
 {
   "key.ghoststone.toggle": "Toggle Ghost Stone",
   "key.ghoststone.outlines": "Toggle Block Outlines",
+  "key.ghoststone.highlight": "Toggle Container Glow",
   "category.ghoststone": "Ghost Stone"
 }
