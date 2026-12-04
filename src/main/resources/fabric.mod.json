@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "ghoststone",
+  "version": "${version}",
+  "name": "Ghost Stone",
+  "description": "Makes stone and deepslate invisible so you can see through them. Toggle with G.",
+  "environment": "client",
+  "entrypoints": { "client": ["com.example.ghoststone.GhostStoneClient"] },
+  "mixins": ["ghoststone.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
