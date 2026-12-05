@@ -1,6 +1,7 @@
 {
-  "key.ghoststone.toggle": "Toggle Ghost Stone",
+  "key.ghoststone.toggle": "Toggle Invisible Blocks",
   "key.ghoststone.outlines": "Toggle Block Outlines",
-  "key.ghoststone.highlight": "Toggle Container Glow",
+  "key.ghoststone.highlight": "Toggle Block Glow",
+  "key.ghoststone.menu": "Open Ghost Stone Menu",
   "category.ghoststone": "Ghost Stone"
 }

@@ -2,12 +2,12 @@ package com.example.ghoststone;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.render.BufferBuilder;
@@ -23,9 +23,7 @@ import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
-import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
@@ -37,47 +35,24 @@ import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 public class GhostStoneClient implements ClientModInitializer {
+    // Shared state (also saved by GhostConfig)
     public static volatile boolean enabled = true;
-    private static volatile boolean outlines = true;
-    private static volatile boolean highlights = true;
+    public static volatile boolean outlines = true;
+    public static volatile boolean highlights = true;
+    public static volatile int glowChunkRadius = 3;
 
-    // ---------------------------------------------------------------- invisible blocks
-    // Add more blocks here to make them invisible too.
-    private static final Set<Block> HIDDEN = Set.of(
-            Blocks.STONE, Blocks.DEEPSLATE,
-            Blocks.GRANITE, Blocks.DIORITE, Blocks.ANDESITE,
-            Blocks.NETHERRACK,
-            Blocks.MAGMA_BLOCK, Blocks.BLACKSTONE, Blocks.TUFF,
-            Blocks.GRAVEL, Blocks.SAND,
-            Blocks.POLISHED_BLACKSTONE_BRICKS, Blocks.SOUL_SAND
-    );
-
-    // ---------------------------------------------------------------- glowing, see-through-walls blocks
-    // Registry id -> glow colour (0xRRGGBB). Ids that don't exist (mod not installed) are ignored.
-    private static final Map<String, Integer> GLOW_BLOCKS = new LinkedHashMap<>();
-    static {
-        GLOW_BLOCKS.put("minecraft:chest", 0xFFD43B);
-        GLOW_BLOCKS.put("minecraft:trapped_chest", 0xFF6B6B);
-        GLOW_BLOCKS.put("minecraft:barrel", 0xFF922B);
-        GLOW_BLOCKS.put("cobblemoon:christmas_bells", 0x38D9A9);
-    }
-
-    // ---------------------------------------------------------------- settings
+    // Settings
     private static final int RADIUS = 10;            // outline radius around you (blocks)
-    private static final int MAX_OUTLINES = 8000;    // outline safety cap
-    private static final int RESCAN_TICKS = 10;      // outline refresh rate
+    private static final int MAX_OUTLINES = 8000;
+    private static final int RESCAN_TICKS = 10;
     private static final float LINE_R = 0.85f, LINE_G = 0.85f, LINE_B = 0.85f, LINE_A = 0.55f;
-
-    private static final int GLOW_CHUNK_RADIUS = 3;  // how many chunks around you are searched (3 = ~48 blocks)
-    private static final int GLOW_SCAN_TICKS = 20;   // glow refresh rate
-    private static final int MAX_GLOWS = 1500;
+    private static final int GLOW_SCAN_TICKS = 20;
+    private static final int MAX_GLOWS = 4000;
 
     private record Glow(BlockPos pos, int rgb) {}
 
@@ -86,38 +61,42 @@ public class GhostStoneClient implements ClientModInitializer {
     private static int outlineTicks = 0;
     private static int glowTicks = 0;
 
+    /** Used by the render mixins. Must stay fast. */
     public static boolean isHidden(BlockState state) {
-        return HIDDEN.contains(state.getBlock());
+        Set<Block> h = GhostConfig.hidden();
+        return !h.isEmpty() && h.contains(state.getBlock());
     }
 
-    private static KeyBinding toggleKey;
-    private static KeyBinding outlineKey;
-    private static KeyBinding highlightKey;
+    private static KeyBinding toggleKey, outlineKey, highlightKey, menuKey;
 
     @Override
     public void onInitializeClient() {
+        GhostConfig.load();
+        // Mods register their blocks during startup, so resolve the saved ids again once everything is loaded.
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> GhostConfig.rebuild());
+
         toggleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.ghoststone.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.ghoststone"));
         outlineKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.ghoststone.outlines", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "category.ghoststone"));
         highlightKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.ghoststone.highlight", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J, "category.ghoststone"));
+        menuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.ghoststone.menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "category.ghoststone"));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            while (toggleKey.wasPressed()) {
-                enabled = !enabled;
-                apply(client);
-                message(client, "Ghost Stone: " + (enabled ? "ON" : "OFF"));
+            while (toggleKey.wasPressed()) toggleGhost(client);
+            while (outlineKey.wasPressed()) toggleOutlines(client);
+            while (highlightKey.wasPressed()) toggleGlow(client);
+            while (menuKey.wasPressed()) {
+                if (client.player != null && client.currentScreen == null) {
+                    client.setScreen(new GhostScreen());
+                }
             }
-            while (outlineKey.wasPressed()) {
-                outlines = !outlines;
-                message(client, "Block outlines: " + (outlines ? "ON" : "OFF"));
-            }
-            while (highlightKey.wasPressed()) {
-                highlights = !highlights;
-                glowTicks = GLOW_SCAN_TICKS;
-                if (!highlights) glowBlocks = List.of();
-                message(client, "Container glow: " + (highlights ? "ON" : "OFF"));
+
+            if (client.world != null) {
+                // Don't skip chunks enclosed by solid blocks while some blocks are invisible.
+                client.chunkCullingEnabled = !(enabled && !GhostConfig.hidden().isEmpty());
             }
             if (enabled && outlines && ++outlineTicks >= RESCAN_TICKS) {
                 outlineTicks = 0;
@@ -135,7 +114,7 @@ public class GhostStoneClient implements ClientModInitializer {
             if (matrices == null) return;
             Vec3d cam = context.camera().getPos();
 
-            // 1) stone outlines (normal depth test)
+            // 1) outlines of invisible blocks (normal depth test)
             List<BlockPos> list = outlineBlocks;
             if (enabled && outlines && !list.isEmpty() && consumers != null) {
                 VertexConsumer lines = consumers.getBuffer(RenderLayer.getLines());
@@ -152,12 +131,67 @@ public class GhostStoneClient implements ClientModInitializer {
                 }
             }
 
-            // 2) glowing containers (drawn through walls)
+            // 2) glowing blocks (drawn through walls)
             List<Glow> glows = glowBlocks;
             if (highlights && !glows.isEmpty()) {
                 drawGlows(matrices, cam, glows);
             }
         });
+    }
+
+    // ------------------------------------------------------------------ actions (used by keys and the menu)
+    public static void toggleGhost(MinecraftClient client) {
+        enabled = !enabled;
+        applyGhost(client);
+        GhostConfig.save();
+        message(client, "Invisible blocks: " + (enabled ? "ON" : "OFF"));
+    }
+
+    public static void toggleOutlines(MinecraftClient client) {
+        outlines = !outlines;
+        GhostConfig.save();
+        message(client, "Block outlines: " + (outlines ? "ON" : "OFF"));
+    }
+
+    public static void toggleGlow(MinecraftClient client) {
+        highlights = !highlights;
+        glowTicks = GLOW_SCAN_TICKS;
+        if (!highlights) glowBlocks = List.of();
+        GhostConfig.save();
+        message(client, "Block glow: " + (highlights ? "ON" : "OFF"));
+    }
+
+    public static void cycleGlowRange(int[] options) {
+        int next = options[0];
+        for (int i = 0; i < options.length; i++) {
+            if (options[i] == glowChunkRadius) {
+                next = options[(i + 1) % options.length];
+                break;
+            }
+        }
+        glowChunkRadius = next;
+        glowTicks = GLOW_SCAN_TICKS;
+        GhostConfig.save();
+    }
+
+    public static void requestRescan() {
+        outlineTicks = RESCAN_TICKS;
+        glowTicks = GLOW_SCAN_TICKS;
+    }
+
+    /** Re-draw all chunks so the invisible-block list takes effect. */
+    public static void applyGhost(MinecraftClient client) {
+        if (client.worldRenderer != null) {
+            client.worldRenderer.reload();
+        }
+        outlineBlocks = List.of();
+        requestRescan();
+    }
+
+    private static void message(MinecraftClient client, String text) {
+        if (client.player != null) {
+            client.player.sendMessage(Text.literal(text), true);
+        }
     }
 
     // ------------------------------------------------------------------ glow rendering
@@ -173,7 +207,6 @@ public class GhostStoneClient implements ClientModInitializer {
         RenderSystem.depthMask(false);
         RenderSystem.setShader(GameRenderer::getPositionColorProgram);
 
-        // soft glow: inner fill + larger faint shell
         BufferBuilder fill = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         for (Glow g : glows) {
             float r = ((g.rgb >> 16) & 255) / 255f, gr = ((g.rgb >> 8) & 255) / 255f, b = (g.rgb & 255) / 255f;
@@ -183,7 +216,6 @@ public class GhostStoneClient implements ClientModInitializer {
         }
         BufferRenderer.drawWithGlobalProgram(fill.end());
 
-        // bright edges
         RenderSystem.lineWidth(2.5f);
         BufferBuilder edges = Tessellator.getInstance().begin(VertexFormat.DrawMode.DEBUG_LINES, VertexFormats.POSITION_COLOR);
         for (Glow g : glows) {
@@ -207,17 +239,11 @@ public class GhostStoneClient implements ClientModInitializer {
 
     private static void addBox(BufferBuilder b, Matrix4f m, float x0, float y0, float z0, float x1, float y1, float z1,
                                float r, float g, float bl, float a) {
-        // down
         v(b, m, x0, y0, z0, r, g, bl, a); v(b, m, x1, y0, z0, r, g, bl, a); v(b, m, x1, y0, z1, r, g, bl, a); v(b, m, x0, y0, z1, r, g, bl, a);
-        // up
         v(b, m, x0, y1, z0, r, g, bl, a); v(b, m, x0, y1, z1, r, g, bl, a); v(b, m, x1, y1, z1, r, g, bl, a); v(b, m, x1, y1, z0, r, g, bl, a);
-        // north
         v(b, m, x0, y0, z0, r, g, bl, a); v(b, m, x0, y1, z0, r, g, bl, a); v(b, m, x1, y1, z0, r, g, bl, a); v(b, m, x1, y0, z0, r, g, bl, a);
-        // south
         v(b, m, x0, y0, z1, r, g, bl, a); v(b, m, x1, y0, z1, r, g, bl, a); v(b, m, x1, y1, z1, r, g, bl, a); v(b, m, x0, y1, z1, r, g, bl, a);
-        // west
         v(b, m, x0, y0, z0, r, g, bl, a); v(b, m, x0, y0, z1, r, g, bl, a); v(b, m, x0, y1, z1, r, g, bl, a); v(b, m, x0, y1, z0, r, g, bl, a);
-        // east
         v(b, m, x1, y0, z0, r, g, bl, a); v(b, m, x1, y1, z0, r, g, bl, a); v(b, m, x1, y1, z1, r, g, bl, a); v(b, m, x1, y0, z1, r, g, bl, a);
     }
 
@@ -242,7 +268,7 @@ public class GhostStoneClient implements ClientModInitializer {
     /** Invisible blocks that touch at least one visible block (cave walls, ore surfaces). */
     private static void rescanOutlines(MinecraftClient client) {
         ClientWorld world = client.world;
-        if (world == null || client.player == null) {
+        if (world == null || client.player == null || GhostConfig.hidden().isEmpty()) {
             outlineBlocks = List.of();
             return;
         }
@@ -272,29 +298,20 @@ public class GhostStoneClient implements ClientModInitializer {
         outlineBlocks = result;
     }
 
-    /** Find glowing blocks in loaded chunks around the player (skips chunk sections that can't contain them). */
+    /** Find highlighted blocks in loaded chunks (skips chunk sections that can't contain them). */
     private static void rescanGlows(MinecraftClient client) {
         ClientWorld world = client.world;
-        if (world == null || client.player == null) {
-            glowBlocks = List.of();
-            return;
-        }
-        Map<Block, Integer> targets = new LinkedHashMap<>();
-        for (Map.Entry<String, Integer> e : GLOW_BLOCKS.entrySet()) {
-            Identifier id = Identifier.tryParse(e.getKey());
-            if (id == null) continue;
-            Optional<Block> block = Registries.BLOCK.getOrEmpty(id);
-            block.ifPresent(bl -> targets.put(bl, e.getValue()));
-        }
-        if (targets.isEmpty()) {
+        Map<Block, Integer> targets = GhostConfig.glowTargets();
+        if (world == null || client.player == null || targets.isEmpty()) {
             glowBlocks = List.of();
             return;
         }
 
+        int radius = glowChunkRadius;
         ChunkPos cp = client.player.getChunkPos();
         List<Glow> result = new ArrayList<>();
-        for (int cx = cp.x - GLOW_CHUNK_RADIUS; cx <= cp.x + GLOW_CHUNK_RADIUS; cx++) {
-            for (int cz = cp.z - GLOW_CHUNK_RADIUS; cz <= cp.z + GLOW_CHUNK_RADIUS; cz++) {
+        for (int cx = cp.x - radius; cx <= cp.x + radius; cx++) {
+            for (int cz = cp.z - radius; cz <= cp.z + radius; cz++) {
                 Chunk chunk = world.getChunk(cx, cz, ChunkStatus.FULL, false);
                 if (chunk == null) continue;
                 ChunkSection[] sections = chunk.getSectionArray();
@@ -321,21 +338,5 @@ public class GhostStoneClient implements ClientModInitializer {
             }
         }
         glowBlocks = result;
-    }
-
-    private static void message(MinecraftClient client, String text) {
-        if (client.player != null) {
-            client.player.sendMessage(Text.literal(text), true);
-        }
-    }
-
-    private static void apply(MinecraftClient client) {
-        // Don't skip chunks that are fully enclosed by solid blocks while stone is invisible.
-        client.chunkCullingEnabled = !enabled;
-        if (client.worldRenderer != null) {
-            client.worldRenderer.reload();
-        }
-        outlineBlocks = List.of();
-        outlineTicks = RESCAN_TICKS;
     }
 }
