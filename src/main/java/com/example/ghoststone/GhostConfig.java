@@ -28,7 +28,7 @@ import java.util.Set;
 /** Per-block / per-entity / per-item settings, saved to config/ghoststone.json. */
 public final class GhostConfig {
     public enum Mode { NORMAL, TRANSPARENT, HIGHLIGHT }
-    public enum Cat { BLOCK, ENTITY, ITEM }
+    public enum Cat { BLOCK, ENTITY, ITEM, GIFT }
 
     public static final int DEFAULT_COLOR = 0xFFD43B;
     /** Pseudo item id: "any dropped item". */
@@ -54,6 +54,8 @@ public final class GhostConfig {
         Map<String, Entry> blocks = new LinkedHashMap<>();
         Map<String, Entry> entities = new LinkedHashMap<>();
         Map<String, Entry> items = new LinkedHashMap<>();
+        Map<String, Entry> gifts = null; // null = never saved, use defaults
+        boolean giftGlow = true;
         List<String> learnedNpcs = new ArrayList<>();
     }
 
@@ -71,6 +73,7 @@ public final class GhostConfig {
     private static volatile Map<EntityType<?>, Integer> entityTargets = Map.of();
     private static volatile Map<Item, Integer> itemTargets = Map.of();
     private static volatile Integer anyItemColor = null;
+    private static volatile Map<String, Integer> giftTargets = Map.of();
 
     private GhostConfig() {}
 
@@ -80,6 +83,7 @@ public final class GhostConfig {
     public static Map<EntityType<?>, Integer> entityTargets() { return entityTargets; }
     public static Map<Item, Integer> itemTargets() { return itemTargets; }
     public static Integer anyItemColor() { return anyItemColor; }
+    public static Map<String, Integer> giftTargets() { return giftTargets; }
 
     // ------------------------------------------------------------ lookups used by the menu
     public static Mode modeOf(Cat cat, String id) {
@@ -152,10 +156,13 @@ public final class GhostConfig {
                     GhostStoneClient.entityGlow = d.entityGlow;
                     GhostStoneClient.itemGlow = d.itemGlow;
                     GhostStoneClient.labels = d.labels;
+                    GhostStoneClient.giftGlow = d.giftGlow;
                     GhostStoneClient.entityRange = Math.max(8, Math.min(256, d.entityRange));
                     fill(Cat.BLOCK, d.blocks);
                     fill(Cat.ENTITY, d.entities);
                     fill(Cat.ITEM, d.items);
+                    if (d.gifts == null) giftDefaults();
+                    else fill(Cat.GIFT, d.gifts);
                     if (d.learnedNpcs != null) learnedNpcs.addAll(d.learnedNpcs);
                     loaded = true;
                 }
@@ -181,6 +188,16 @@ public final class GhostConfig {
         highlightDefault("minecraft:trapped_chest", 0xFF6B6B);
         highlightDefault("minecraft:barrel", 0xFF922B);
         highlightDefault("cobblemoon:christmas_bells", 0x38D9A9);
+        giftDefaults();
+    }
+
+    private static void giftDefaults() {
+        setMode(Cat.GIFT, "common", Mode.HIGHLIGHT);
+        setColor(Cat.GIFT, "common", 0x51CF66);
+        setMode(Cat.GIFT, "rare", Mode.HIGHLIGHT);
+        setColor(Cat.GIFT, "rare", 0x4DABF7);
+        setMode(Cat.GIFT, "legendary", Mode.HIGHLIGHT);
+        setColor(Cat.GIFT, "legendary", 0xFFD43B);
     }
 
     private static void highlightDefault(String id, int rgb) {
@@ -206,10 +223,12 @@ public final class GhostConfig {
         d.entityGlow = GhostStoneClient.entityGlow;
         d.itemGlow = GhostStoneClient.itemGlow;
         d.labels = GhostStoneClient.labels;
+        d.giftGlow = GhostStoneClient.giftGlow;
         d.entityRange = GhostStoneClient.entityRange;
         d.blocks = nonDefault(Cat.BLOCK);
         d.entities = nonDefault(Cat.ENTITY);
         d.items = nonDefault(Cat.ITEM);
+        d.gifts = nonDefault(Cat.GIFT);
         d.learnedNpcs = new ArrayList<>(learnedNpcs);
         try (Writer w = Files.newBufferedWriter(file())) {
             GSON.toJson(d, w);
@@ -256,5 +275,11 @@ public final class GhostConfig {
         }
         itemTargets = it;
         anyItemColor = any;
+
+        Map<String, Integer> gt = new LinkedHashMap<>();
+        for (Map.Entry<String, Entry> e : maps.get(Cat.GIFT).entrySet()) {
+            if (e.getValue().mode == Mode.HIGHLIGHT) gt.put(e.getKey(), e.getValue().color);
+        }
+        giftTargets = gt;
     }
 }

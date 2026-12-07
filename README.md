@@ -1,4 +1,4 @@
-# Ghost Stone 3.1
+# Ghost Stone 3.1.1
 Client-side Fabric mod for Minecraft 1.21.1 (works with Sodium).
 
 Press K to open the menu. Tabs:
@@ -14,4 +14,4 @@ Settings are saved in config/ghoststone.json.
 
 - G: invisible blocks, H: outlines, J: block glow, L: entity/item/gift glow, K: menu
 
-Build: `gradle build` (JDK 21) -> build/libs/ghost-stone-3.1.0.jar
+Build: `gradle build` (JDK 21) -> build/libs/ghost-stone-3.1.1.jar

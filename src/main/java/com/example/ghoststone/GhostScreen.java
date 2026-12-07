@@ -1,6 +1,7 @@
 package com.example.ghoststone;
 
 import net.minecraft.block.Block;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
@@ -18,6 +19,7 @@ import net.minecraft.item.SpawnEggItem;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -49,7 +51,7 @@ public class GhostScreen extends Screen {
     }
 
     private enum Tab {
-        BLOCKS("Blocks"), ENTITIES("Entities"), NPCS("NPCs"), ITEMS("Dropped items");
+        BLOCKS("Blocks"), ENTITIES("Entities"), NPCS("NPCs"), ITEMS("Dropped items"), GIFTS("Hunt gifts");
         final String label;
         Tab(String label) { this.label = label; }
     }
@@ -60,7 +62,7 @@ public class GhostScreen extends Screen {
         Filter(String label) { this.label = label; }
     }
 
-    private static List<Row> blockRows, entityRows, itemRows;
+    private static List<Row> blockRows, entityRows, itemRows, giftRows;
     private static Tab tab = Tab.BLOCKS;
     private static boolean nearbyOnly = true;
 
@@ -69,6 +71,7 @@ public class GhostScreen extends Screen {
     private String searchText = "";
     private Map<String, Stat> nearEntities = new HashMap<>();
     private Map<String, Stat> nearItems = new HashMap<>();
+    private Map<String, Stat> nearGifts = new HashMap<>();
     private int nearbyTicks = 100;
 
     private TextFieldWidget search;
@@ -95,6 +98,7 @@ public class GhostScreen extends Screen {
         return switch (tab) {
             case BLOCKS -> GhostConfig.Cat.BLOCK;
             case ITEMS -> GhostConfig.Cat.ITEM;
+            case GIFTS -> GhostConfig.Cat.GIFT;
             default -> GhostConfig.Cat.ENTITY;
         };
     }
@@ -139,10 +143,28 @@ public class GhostScreen extends Screen {
         its.add(0, new Row(GhostConfig.ANY_ITEM, "ghoststone", "* Any dropped item", "any dropped item",
                 new ItemStack(Items.HOPPER)));
         itemRows = its;
+
+        giftRows = List.of(
+                new Row("common", "cobblemoon", "Common gift", "common gift", ItemStack.EMPTY),
+                new Row("rare", "cobblemoon", "Rare gift", "rare gift", ItemStack.EMPTY),
+                new Row("legendary", "cobblemoon", "Legendary gift", "legendary gift", ItemStack.EMPTY));
+    }
+
+    private static String version() {
+        return FabricLoader.getInstance().getModContainer("ghoststone")
+                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("");
+    }
+
+    private boolean usesNearbyFilter() {
+        return tab != Tab.BLOCKS && tab != Tab.GIFTS;
     }
 
     private Map<String, Stat> stats() {
-        return tab == Tab.ITEMS ? nearItems : nearEntities;
+        return switch (tab) {
+            case ITEMS -> nearItems;
+            case GIFTS -> nearGifts;
+            default -> nearEntities;
+        };
     }
 
     private static Stat stat(Map<String, Stat> m, String id) {
@@ -177,8 +199,19 @@ public class GhostScreen extends Screen {
                 }
             }
         }
+        Map<String, Stat> gifts = new HashMap<>();
+        if (client != null && client.player != null) {
+            Vec3d me = client.player.getPos();
+            for (HuntBridge.Gift g : HuntBridge.read()) {
+                double d = me.distanceTo(new Vec3d(g.x(), g.y(), g.z()));
+                Stat s = stat(gifts, g.tier());
+                s.count++;
+                s.nearest = Math.min(s.nearest, d);
+            }
+        }
         nearEntities = ents;
         nearItems = its;
+        nearGifts = gifts;
     }
 
     // ------------------------------------------------------------------ setup
@@ -202,6 +235,8 @@ public class GhostScreen extends Screen {
 
         // tabs
         Tab[] tabs = Tab.values();
+        int tw = Math.min(112, (listW - gap * (tabs.length - 1)) / tabs.length);
+        int tx0 = (width - (tw * tabs.length + gap * (tabs.length - 1))) / 2;
         for (int i = 0; i < tabs.length; i++) {
             Tab t = tabs[i];
             ButtonWidget b = addDrawableChild(ButtonWidget.builder(Text.literal(t.label), btn -> {
@@ -210,7 +245,7 @@ public class GhostScreen extends Screen {
                 filter = Filter.ALL;
                 searchText = "";
                 clearAndInit();
-            }).dimensions(x0 + (bw + gap) * i, 18, bw, 18).build());
+            }).dimensions(tx0 + (tw + gap) * i, 18, tw, 18).build());
             b.active = (t != tab);
         }
 
@@ -267,14 +302,17 @@ public class GhostScreen extends Screen {
             switch (idx) {
                 case 0 -> {
                     if (tab == Tab.ITEMS) GhostStoneClient.toggleItemGlow(client);
+                    else if (tab == Tab.GIFTS) GhostStoneClient.toggleGiftGlow(client);
                     else GhostStoneClient.toggleEntityGlow(client);
                 }
                 case 1 -> GhostStoneClient.toggleLabels(client);
                 case 2 -> GhostStoneClient.cycleEntityRange(BLOCK_RANGES);
                 default -> {
-                    nearbyOnly = !nearbyOnly;
-                    scroll = 0;
-                    applyFilter();
+                    if (tab != Tab.GIFTS) {
+                        nearbyOnly = !nearbyOnly;
+                        scroll = 0;
+                        applyFilter();
+                    }
                 }
             }
         }
@@ -290,11 +328,19 @@ public class GhostScreen extends Screen {
             settingBtns[2].setMessage(Text.literal("Glow: " + onOff(GhostStoneClient.highlights)));
             settingBtns[3].setMessage(Text.literal("Range: " + GhostStoneClient.glowChunkRadius + " chunks"));
         } else {
-            boolean on = tab == Tab.ITEMS ? GhostStoneClient.itemGlow : GhostStoneClient.entityGlow;
-            settingBtns[0].setMessage(Text.literal((tab == Tab.ITEMS ? "Item glow: " : "Entity glow: ") + onOff(on)));
+            boolean on = tab == Tab.ITEMS ? GhostStoneClient.itemGlow
+                    : tab == Tab.GIFTS ? GhostStoneClient.giftGlow : GhostStoneClient.entityGlow;
+            String what = tab == Tab.ITEMS ? "Item glow: " : tab == Tab.GIFTS ? "Gift glow: " : "Entity glow: ";
+            settingBtns[0].setMessage(Text.literal(what + onOff(on)));
             settingBtns[1].setMessage(Text.literal("Name labels: " + onOff(GhostStoneClient.labels)));
             settingBtns[2].setMessage(Text.literal("Range: " + GhostStoneClient.entityRange + " m"));
-            settingBtns[3].setMessage(Text.literal("Nearby only: " + onOff(nearbyOnly)));
+            if (tab == Tab.GIFTS) {
+                settingBtns[3].setMessage(Text.literal("Hunt mod: " + (HuntBridge.available() ? "found" : "missing")));
+                settingBtns[3].active = false;
+            } else {
+                settingBtns[3].setMessage(Text.literal("Nearby only: " + onOff(nearbyOnly)));
+                settingBtns[3].active = true;
+            }
         }
         filterBtn.setMessage(Text.literal("Show: " + filter.label));
     }
@@ -303,6 +349,7 @@ public class GhostScreen extends Screen {
         return switch (tab) {
             case BLOCKS -> blockRows;
             case ITEMS -> itemRows;
+            case GIFTS -> giftRows;
             default -> entityRows;
         };
     }
@@ -315,7 +362,7 @@ public class GhostScreen extends Screen {
         for (Row r : baseRows()) {
             if (tab == Tab.ENTITIES && GhostConfig.isNpcId(r.id)) continue;
             if (tab == Tab.NPCS && !GhostConfig.isNpcId(r.id)) continue;
-            if (tab != Tab.BLOCKS && nearbyOnly && !r.id.equals(GhostConfig.ANY_ITEM) && !stats.containsKey(r.id)) continue;
+            if (usesNearbyFilter() && nearbyOnly && !r.id.equals(GhostConfig.ANY_ITEM) && !stats.containsKey(r.id)) continue;
             GhostConfig.Mode mode = GhostConfig.modeOf(cat, r.id);
             if (filter == Filter.TRANSPARENT && mode != GhostConfig.Mode.TRANSPARENT) continue;
             if (filter == Filter.HIGHLIGHT && mode != GhostConfig.Mode.HIGHLIGHT) continue;
@@ -373,7 +420,7 @@ public class GhostScreen extends Screen {
     public void render(DrawContext ctx, int mx, int my, float delta) {
         super.render(ctx, mx, my, delta); // background + buttons + search box
 
-        ctx.drawCenteredTextWithShadow(textRenderer, Text.literal("Ghost Stone"), width / 2, 6, 0xFFFFFF);
+        ctx.drawCenteredTextWithShadow(textRenderer, Text.literal("Ghost Stone " + version()), width / 2, 6, 0xFFFFFF);
         if (search.getText().isEmpty() && !search.isFocused()) {
             ctx.drawTextWithShadow(textRenderer, "Search, or @modid", search.getX() + 4, search.getY() + 5, 0x707070);
         }
@@ -389,7 +436,7 @@ public class GhostScreen extends Screen {
         ctx.disableScissor();
 
         if (filtered.isEmpty()) {
-            String msg = (tab != Tab.BLOCKS && nearbyOnly)
+            String msg = (usesNearbyFilter() && nearbyOnly)
                     ? "Nothing in range. Move closer or turn off \"Nearby only\"."
                     : "No matches";
             ctx.drawCenteredTextWithShadow(textRenderer, Text.literal(msg), width / 2, listTop + 20, 0xAAAAAA);

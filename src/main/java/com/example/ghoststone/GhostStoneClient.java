@@ -56,6 +56,7 @@ public class GhostStoneClient implements ClientModInitializer {
     public static volatile boolean entityGlow = true;
     public static volatile boolean itemGlow = true;
     public static volatile boolean labels = true;
+    public static volatile boolean giftGlow = true;
     public static volatile int entityRange = 48;
 
     // Settings
@@ -88,6 +89,7 @@ public class GhostStoneClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         GhostConfig.load();
+        org.slf4j.LoggerFactory.getLogger("ghoststone").info("Ghost Stone loaded (hunt gifts support: {})", HuntBridge.available() ? "CobbleMoon found" : "CobbleMoon not found yet");
         // Mods register their content during startup, so resolve the saved ids again once everything is loaded.
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> GhostConfig.rebuild());
 
@@ -196,10 +198,17 @@ public class GhostStoneClient implements ClientModInitializer {
         message(client, "Item glow: " + (itemGlow ? "ON" : "OFF"));
     }
 
+    public static void toggleGiftGlow(MinecraftClient client) {
+        giftGlow = !giftGlow;
+        GhostConfig.save();
+        message(client, "Hunt gift glow: " + (giftGlow ? "ON" : "OFF"));
+    }
+
     public static void toggleEntitiesAndItems(MinecraftClient client) {
-        boolean on = !(entityGlow || itemGlow);
+        boolean on = !(entityGlow || itemGlow || giftGlow);
         entityGlow = on;
         itemGlow = on;
+        giftGlow = on;
         GhostConfig.save();
         message(client, "Entity and item glow: " + (on ? "ON" : "OFF"));
     }
@@ -258,6 +267,7 @@ public class GhostStoneClient implements ClientModInitializer {
         Integer anyItem = GhostConfig.anyItemColor();
         boolean doEntities = entityGlow && !entityTargets.isEmpty();
         boolean doItems = itemGlow && (!itemTargets.isEmpty() || anyItem != null);
+        if (giftGlow && !GhostConfig.giftTargets().isEmpty()) collectGifts(mc, boxes, texts);
         if (!doEntities && !doItems) return;
 
         float tickDelta = mc.getRenderTickCounter().getTickDelta(false);
@@ -299,6 +309,27 @@ public class GhostStoneClient implements ClientModInitializer {
                 texts.add(new Label(full, p.x, b.maxY + 0.5, p.z, dist, rgb));
             }
             if (++found >= MAX_ENTITY_GLOWS) break;
+        }
+    }
+
+    /** Hunt gifts are not real entities: the CobbleMoon mod draws them itself, so read its own list. */
+    private static void collectGifts(MinecraftClient mc, List<Glow> boxes, List<Label> texts) {
+        if (mc.player == null) return;
+        Map<String, Integer> targets = GhostConfig.giftTargets();
+        double range2 = (double) entityRange * entityRange;
+        for (HuntBridge.Gift g : HuntBridge.read()) {
+            Integer rgb = targets.get(g.tier());
+            if (rgb == null) continue;
+            double dx = g.x() - mc.player.getX(), dy = g.y() - mc.player.getY(), dz = g.z() - mc.player.getZ();
+            double d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > range2) continue;
+            boxes.add(new Glow(g.x() - 0.4, g.y(), g.z() - 0.4, g.x() + 0.4, g.y() + 0.95, g.z() + 0.4, rgb));
+            if (labels && texts.size() < MAX_LABELS) {
+                String tier = g.tier().substring(0, 1).toUpperCase() + g.tier().substring(1);
+                double dist = Math.sqrt(d2);
+                texts.add(new Label(Text.literal("Gift (" + tier + ")  " + (int) dist + "m"),
+                        g.x(), g.y() + 1.3, g.z(), dist, rgb));
+            }
         }
     }
 
